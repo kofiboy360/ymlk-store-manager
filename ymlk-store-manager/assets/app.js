@@ -497,7 +497,7 @@
 
 		function editor(meta, prod) {
 			var P = fromProduct(prod), dirty = false;
-			function setDirty() { if (!dirty) { dirty = true; leaveGuard = true; } }
+			function setDirty() { if (!dirty) { dirty = true; leaveGuard = true; var an = $('#pe-another'); if (an) an.remove(); } }
 			function attrById(aid) { for (var i = 0; i < meta.attributes.length; i++) if (meta.attributes[i].id === aid) return meta.attributes[i]; return null; }
 			function termName(attr, tid) { for (var i = 0; i < attr.terms.length; i++) if (attr.terms[i].id === tid) return attr.terms[i].name; return '?'; }
 
@@ -793,6 +793,9 @@
 					if (!P.id) { lastHash = '#/products/' + p.id; history.replaceState(null, '', '#/products/' + p.id); }
 					editor(meta, p);
 					$('#pe-state').textContent = 'All changes saved';
+					// Right after saving, offer to start the next product (hidden again as soon as anything is changed).
+					var sv = $('#pe-save');
+					if (sv) sv.insertAdjacentHTML('beforebegin', '<a class="ysm-btn ysm-btn-another" id="pe-another" href="#/products/new">' + icon('plus') + ' Add another product</a>');
 				}).catch(function (er) { btn.disabled = false; btn.classList.remove('is-busy'); $('#pe-state').textContent = ''; toast(er.message, 'error'); });
 			}
 		}

@@ -455,3 +455,9 @@ textarea.ysm-input { resize: vertical; }
 .ysm-support { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
 .ysm-support small { color: var(--ink2); font-size: 13.5px; }
 .ysm-support-ic { width: 44px; height: 44px; border-radius: 12px; background: #eef2ff; color: #3730a3; display: flex; align-items: center; justify-content: center; flex: none; }
+
+/* "Add another product" – shown next to Save right after a product is saved */
+.ysm-btn-another { background: transparent; border: 1.5px dashed var(--accent); color: var(--accent) !important; animation: ysm-pop .35s ease; }
+.ysm-btn-another:hover { background: rgba(31,41,55,.06); }
+@keyframes ysm-pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (max-width: 520px) { .ysm-savebar { flex-wrap: wrap; } .ysm-savebar .ysm-muted { flex-basis: 100%; } .ysm-btn-another { flex: 1; } }
