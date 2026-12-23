@@ -1353,7 +1353,6 @@
 		function row(r) {
 			var c = r.cat;
 			return '<li><a class="ysm-prod ysm-cat' + (r.depth ? ' is-sub' : '') + '" href="#/categories/' + c.id + '">' +
-				(r.depth ? '<span class="ysm-cat-tick"></span>' : '') +
 				thumb(c.image, 'ysm-thumb ysm-thumb-lg') +
 				'<span class="ysm-grow"><strong>' + esc(c.name) + '</strong><small>' + c.count + (1 === c.count ? ' product' : ' products') + '</small></span>' +
 				(c.isDefault ? '<span class="ysm-badge">Default</span>' : '') + icon('next') + '</a></li>';
@@ -1362,7 +1361,7 @@
 			var rows = catTree(all);
 			if (q) rows = rows.filter(function (r) { return r.cat.name.toLowerCase().indexOf(q) > -1; });
 			if (!rows.length) { box.innerHTML = empty(q ? 'No categories match that.' : 'No categories yet.', q ? '' : 'Add your first category to group your products.'); return; }
-			box.innerHTML = '<ul class="ysm-list">' + rows.map(row).join('') + '</ul><div class="ysm-pager"><span>' + all.length + (1 === all.length ? ' category' : ' categories') + '</span></div>';
+			box.innerHTML = '<ul class="ysm-prods">' + rows.map(row).join('') + '</ul><div class="ysm-pager"><span>' + all.length + (1 === all.length ? ' category' : ' categories') + '</span></div>';
 		}
 		api('/categories').then(function (d) {
 			if (!current(my)) return;

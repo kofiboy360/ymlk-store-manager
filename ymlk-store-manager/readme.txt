@@ -3,7 +3,7 @@ Contributors: ymlktechnologies
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.0
+Stable tag: 1.3.1
 License: GPLv2 or later
 
 A simple, fast store-management app for WooCommerce shop owners.
@@ -14,6 +14,10 @@ Overview of sales, orders with one-tap status changes and WhatsApp contact, prod
 Developed by YMLK Technologies — https://ymlktechnologies.com
 
 == Changelog ==
+= 1.3.1 =
+* Categories list now lines up with the Products list: proper spacing around the photos instead of them sitting against the edge.
+* Sub-categories are shown with a clean indent instead of a marker that looked like a checkbox.
+
 = 1.3.0 =
 * New Categories section: add categories and sub-categories, set the category photo, write a description and delete a category.
 * Categories are listed as a tree so you can see at a glance what sits under what.
