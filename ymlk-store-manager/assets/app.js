@@ -52,6 +52,7 @@
 		bag: '<path d="M6 7h12l1 13H5L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/>',
 		tag: '<path d="M3 12V3h9l9 9-9 9-9-9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
 		box: '<path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/>',
+		folder: '<path d="M3 8a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
 		ext: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M19 14v6H4V5h6"/>',
 		out: '<path d="M14 4h5v16h-5"/><path d="M9 8l-4 4 4 4"/><path d="M5 12h11"/>',
 		plus: '<path d="M12 5v14M5 12h14"/>',
@@ -123,6 +124,7 @@
 		['orders', 'Orders', 'bag'],
 		['products', 'Products', 'tag'],
 		['inventory', 'Inventory', 'box'],
+		['categories', 'Categories', 'folder'],
 		['customers', 'Customers', 'users']
 	];
 	if (C.canCoupons) NAV.push(['coupons', 'Discounts', 'percent']);
@@ -175,7 +177,7 @@
 		view.onclick = view.oninput = view.onchange = view.onkeydown = null;
 		var m, sec = (h.match(/^#\/(\w+)/) || [])[1] || 'overview';
 		$$('[data-nav]').forEach(function (a) { a.classList.toggle('is-on', a.getAttribute('data-nav') === sec); });
-		var moreBtn = $('[data-more]'); if (moreBtn) moreBtn.classList.toggle('is-on', ['customers', 'coupons', 'help'].indexOf(sec) > -1);
+		var moreBtn = $('[data-more]'); if (moreBtn) moreBtn.classList.toggle('is-on', ['categories', 'customers', 'coupons', 'help'].indexOf(sec) > -1);
 		$$('.ysm-modal.ysm-sheet').forEach(function (x) { x.remove(); });
 		window.scrollTo(0, 0);
 		if ((m = h.match(/^#\/orders\/(\d+)$/))) return orderView(+m[1]);
@@ -184,6 +186,9 @@
 		if ((m = h.match(/^#\/products\/(\d+)$/))) return productEdit(+m[1]);
 		if (h === '#/products') return productsList();
 		if (h === '#/inventory') return inventory();
+		if (h === '#/categories/new') return categoryEdit(0);
+		if ((m = h.match(/^#\/categories\/(\d+)$/))) return categoryEdit(+m[1]);
+		if (h === '#/categories') return categoriesList();
 		if ((m = h.match(/^#\/customers\/(.+)$/))) return customerView(decodeURIComponent(m[1]));
 		if (h === '#/customers') return customersList();
 		if (h === '#/coupons/new') return couponEdit(0);
@@ -1305,6 +1310,173 @@
 	}
 
 	/* ------------------------------------------------------ mobile "More" */
+	/* --------------------------------------------------------- categories */
+	function pickImage(cb, ttl) {
+		if (!window.wp || !wp.media) { toast('The media library could not load. Please refresh the page.', 'error'); return; }
+		var frame = wp.media({ title: ttl || 'Choose a photo', multiple: false, library: { type: 'image' }, button: { text: 'Use this photo' } });
+		frame.on('select', function () {
+			var a = frame.state().get('selection').first();
+			if (!a) return;
+			a = a.toJSON();
+			var s = a.sizes || {};
+			cb({ id: a.id, url: (s.medium || s.thumbnail || s.full || a).url });
+		});
+		frame.open();
+	}
+
+	/** Sort into parents, each followed by its own sub-categories. */
+	function catTree(list) {
+		var byParent = {}, out = [];
+		list.forEach(function (c) { (byParent[c.parent] = byParent[c.parent] || []).push(c); });
+		Object.keys(byParent).forEach(function (k) { byParent[k].sort(function (a, b) { return a.name.localeCompare(b.name); }); });
+		(byParent[0] || []).forEach(function (p) {
+			out.push({ cat: p, depth: 0 });
+			(byParent[p.id] || []).forEach(function (c) { out.push({ cat: c, depth: 1 }); });
+		});
+		// anything whose parent is missing still gets shown, so nothing can go invisible
+		var seen = {};
+		out.forEach(function (r) { seen[r.cat.id] = 1; });
+		list.forEach(function (c) { if (!seen[c.id]) out.push({ cat: c, depth: 0 }); });
+		return out;
+	}
+
+	function categoriesList() {
+		title('Categories');
+		var my = seq, all = [];
+		view.innerHTML =
+			'<div class="ysm-toolbar"><label class="ysm-search">' + icon('search') + '<input type="search" id="c-search" placeholder="Search categories"></label>' +
+			'<a class="ysm-btn ysm-btn-primary" href="#/categories/new">' + icon('plus') + ' Add category</a></div>' +
+			'<div class="ysm-card ysm-card-flush" id="c-list">' + spinner('Loading categories…') + '</div>';
+		var box = $('#c-list');
+		$('#c-search').addEventListener('input', debounce(function () { draw(this.value.trim().toLowerCase()); }, 250));
+
+		function row(r) {
+			var c = r.cat;
+			return '<li><a class="ysm-prod ysm-cat' + (r.depth ? ' is-sub' : '') + '" href="#/categories/' + c.id + '">' +
+				(r.depth ? '<span class="ysm-cat-tick"></span>' : '') +
+				thumb(c.image, 'ysm-thumb ysm-thumb-lg') +
+				'<span class="ysm-grow"><strong>' + esc(c.name) + '</strong><small>' + c.count + (1 === c.count ? ' product' : ' products') + '</small></span>' +
+				(c.isDefault ? '<span class="ysm-badge">Default</span>' : '') + icon('next') + '</a></li>';
+		}
+		function draw(q) {
+			var rows = catTree(all);
+			if (q) rows = rows.filter(function (r) { return r.cat.name.toLowerCase().indexOf(q) > -1; });
+			if (!rows.length) { box.innerHTML = empty(q ? 'No categories match that.' : 'No categories yet.', q ? '' : 'Add your first category to group your products.'); return; }
+			box.innerHTML = '<ul class="ysm-list">' + rows.map(row).join('') + '</ul><div class="ysm-pager"><span>' + all.length + (1 === all.length ? ' category' : ' categories') + '</span></div>';
+		}
+		api('/categories').then(function (d) {
+			if (!current(my)) return;
+			all = (d && d.categories) || [];
+			draw('');
+		}).catch(fail);
+	}
+
+	function categoryEdit(id) {
+		var my = seq, all = [], C0 = null, dirty = false;
+		title(id ? 'Edit category' : 'New category');
+		view.innerHTML = '<div class="ysm-card">' + spinner('Loading…') + '</div>';
+
+		function setDirty() { if (!dirty) { dirty = true; leaveGuard = true; } var st = $('#c-state'); if (st) st.textContent = 'Unsaved changes'; }
+
+		/* ids that cannot be a parent: the category itself and everything under it */
+		function blocked() {
+			if (!id) return {};
+			var out = {}, b = {};
+			b[id] = 1;
+			var changed = true;
+			while (changed) {
+				changed = false;
+				all.forEach(function (c) { if (b[c.parent] && !b[c.id]) { b[c.id] = 1; changed = true; } });
+			}
+			Object.keys(b).forEach(function (k) { out[k] = 1; });
+			return out;
+		}
+
+		function draw() {
+			var no = blocked();
+			var opts = '<option value="0">None — this is a main category</option>' +
+				catTree(all).filter(function (r) { return !no[r.cat.id] && !r.depth; }).map(function (r) {
+					return '<option value="' + r.cat.id + '"' + (C0.parent === r.cat.id ? ' selected' : '') + '>' + esc(r.cat.name) + '</option>';
+				}).join('');
+			view.innerHTML =
+				'<div class="ysm-pagehead"><a href="#/categories" class="ysm-back">' + icon('back') + ' Categories</a>' +
+				'<div class="ysm-pagehead-title"><h2>' + (id ? esc(C0.name) : 'New category') + '</h2>' + (C0.isDefault ? '<span class="ysm-badge">Default</span>' : '') + '</div>' +
+				(id ? '<span class="ysm-muted">' + C0.count + (1 === C0.count ? ' product' : ' products') + '</span>' : '') + '</div>' +
+				'<div class="ysm-editor"><div class="ysm-ed-main">' +
+				'<div class="ysm-card">' +
+				'<label class="ysm-label" for="c-name">Category name</label>' +
+				'<input id="c-name" class="ysm-input ysm-input-lg" value="' + esc(C0.name) + '" placeholder="e.g. Bras &amp; Bralettes" autocomplete="off">' +
+				'<label class="ysm-label ysm-mt" for="c-parent">Sits under</label>' +
+				'<select id="c-parent" class="ysm-input">' + opts + '</select>' +
+				'<p class="ysm-hint">Leave this as “None” for a main category. Pick a main category to make this one a sub-category underneath it.</p>' +
+				'<label class="ysm-label ysm-mt" for="c-desc">Description <span class="ysm-muted">(optional)</span></label>' +
+				'<textarea id="c-desc" class="ysm-input" rows="3" placeholder="A short line about this category.">' + esc(C0.description) + '</textarea>' +
+				'</div></div><div class="ysm-ed-side">' +
+				'<div class="ysm-card"><div class="ysm-card-head"><h3>Photo</h3></div>' +
+				'<div class="ysm-catimg">' + (C0.image ? '<img src="' + esc(C0.image) + '" alt="">' : '<span class="ysm-catimg-none">' + icon('image') + '</span>') + '</div>' +
+				'<div class="ysm-row ysm-wrap"><button class="ysm-btn ysm-btn-sm" id="c-pick">' + icon('image') + ' ' + (C0.imageId ? 'Change photo' : 'Add photo') + '</button>' +
+				(C0.imageId ? '<button class="ysm-btn ysm-btn-sm ysm-btn-ghost" id="c-clear">Remove</button>' : '') + '</div>' +
+				'<p class="ysm-hint">Used wherever your shop shows category tiles.</p></div>' +
+				(C0.link ? '<a class="ysm-btn ysm-btn-block" href="' + esc(C0.link) + '" target="_blank" rel="noopener">' + icon('ext') + ' View on shop</a>' : '') +
+				(id && !C0.isDefault ? '<button class="ysm-btn ysm-btn-ghost-danger ysm-btn-block" id="c-del">' + icon('trash') + ' Delete category</button>' : '') +
+				'</div></div>' +
+				'<div class="ysm-savebar"><span class="ysm-muted" id="c-state">' + (id ? '' : 'Not saved yet') + '</span>' +
+				'<button class="ysm-btn ysm-btn-primary" id="c-save">' + icon('check') + ' ' + (id ? 'Save changes' : 'Add category') + '</button></div>';
+
+			view.oninput = function (e) {
+				if (e.target.id === 'c-name') { C0.name = e.target.value; setDirty(); }
+				if (e.target.id === 'c-desc') { C0.description = e.target.value; setDirty(); }
+			};
+			view.onchange = function (e) { if (e.target.id === 'c-parent') { C0.parent = +e.target.value; setDirty(); } };
+			view.onclick = function (e) {
+				if (e.target.closest('#c-pick')) { e.preventDefault(); pickImage(function (s) { C0.imageId = s.id; C0.image = s.url; setDirty(); draw(); }, 'Choose the photo for this category'); return; }
+				if (e.target.closest('#c-clear')) { e.preventDefault(); C0.imageId = 0; C0.image = ''; setDirty(); draw(); return; }
+				if (e.target.closest('#c-save')) { e.preventDefault(); save(e.target.closest('#c-save')); return; }
+				if (e.target.closest('#c-del')) { e.preventDefault(); del(); return; }
+			};
+		}
+
+		function save(btn) {
+			var name = (C0.name || '').trim();
+			if (!name) { toast('Please enter a category name.', 'error'); var n = $('#c-name'); if (n) n.focus(); return; }
+			if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+			var body = { name: name, parent: C0.parent || 0, description: C0.description || '', imageId: C0.imageId || 0 };
+			api(id ? '/categories/' + id : '/categories', { method: 'POST', body: body }).then(function (c) {
+				dirty = false; leaveGuard = null;
+				toast(id ? 'Category saved.' : 'Category added.');
+				if (!id && c && c.id) { location.hash = '#/categories'; return; }
+				location.hash = '#/categories';
+			}).catch(function (err) {
+				if (btn) { btn.disabled = false; btn.innerHTML = icon('check') + ' ' + (id ? 'Save changes' : 'Add category'); }
+				toast(err.message, 'error');
+			});
+		}
+
+		function del() {
+			var warn = C0.count ? 'The ' + C0.count + (1 === C0.count ? ' product' : ' products') + ' in it will stay in your shop, just without this category.' : 'This cannot be undone.';
+			ask('Delete “' + C0.name + '”?', warn, 'Delete', true).then(function (yes) {
+				if (!yes) return;
+				api('/categories/' + id, { method: 'DELETE' }).then(function () {
+					dirty = false; leaveGuard = null;
+					toast('Category deleted.');
+					location.hash = '#/categories';
+				}).catch(function (err) { toast(err.message, 'error'); });
+			});
+		}
+
+		api('/categories').then(function (d) {
+			if (!current(my)) return;
+			all = (d && d.categories) || [];
+			if (id) {
+				C0 = all.filter(function (c) { return c.id === id; })[0];
+				if (!C0) { view.innerHTML = '<div class="ysm-card">' + empty('That category no longer exists.', '') + '</div>'; return; }
+			} else {
+				C0 = { id: 0, name: '', slug: '', parent: 0, description: '', count: 0, imageId: 0, image: '', link: '', isDefault: false };
+			}
+			draw();
+		}).catch(fail);
+	}
+
 	function moreMenu() {
 		var m = modal('More',
 			'<nav class="ysm-morelist">' + NAV.slice(4).map(function (n) { return '<a href="#/' + n[0] + '" data-close>' + icon(n[2]) + '<span>' + n[1] + '</span>' + icon('next') + '</a>'; }).join('') +

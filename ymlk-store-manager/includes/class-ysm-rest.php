@@ -110,7 +110,10 @@ final class YSM_REST {
 		$r( '/meta', 'GET', 'meta', $products );
 		$r( '/attributes', 'POST', 'attribute_create', $products );
 		$r( '/attributes/(?P<id>\d+)/terms', 'POST', 'term_create', $products );
+		$r( '/categories', 'GET', 'categories_list', $products );
 		$r( '/categories', 'POST', 'category_create', $products );
+		$r( '/categories/(?P<id>\d+)', 'POST', 'category_save', $products );
+		$r( '/categories/(?P<id>\d+)', 'DELETE', 'category_delete', $products );
 		$r( '/inventory', 'GET', 'inventory', $products );
 		$r( '/stock', 'POST', 'stock_set', $products );
 	}
@@ -588,20 +591,136 @@ final class YSM_REST {
 		return rest_ensure_response( array( 'id' => $term->term_id, 'name' => $term->name, 'slug' => $term->slug ) );
 	}
 
+	/* ------------------------------------------------------- categories */
+
+	/** Everything the app shows for one category. */
+	private static function category_data( $term ) {
+		if ( ! $term || is_wp_error( $term ) ) {
+			return null;
+		}
+		$image_id = (int) get_term_meta( $term->term_id, 'thumbnail_id', true );
+		$link     = get_term_link( $term );
+		return array(
+			'id'          => (int) $term->term_id,
+			'name'        => html_entity_decode( $term->name ),
+			'slug'        => $term->slug,
+			'parent'      => (int) $term->parent,
+			'description' => $term->description,
+			'count'       => (int) $term->count,
+			'imageId'     => $image_id,
+			'image'       => self::thumb( $image_id ),
+			'link'        => is_wp_error( $link ) ? '' : $link,
+			'isDefault'   => (int) get_option( 'default_product_cat' ) === (int) $term->term_id,
+		);
+	}
+
+	/** Set or clear the category photo (WooCommerce stores it as the term's thumbnail_id). */
+	private static function category_image( $term_id, $image_id ) {
+		$image_id = (int) $image_id;
+		if ( $image_id > 0 ) {
+			update_term_meta( $term_id, 'thumbnail_id', $image_id );
+		} else {
+			delete_term_meta( $term_id, 'thumbnail_id' );
+		}
+	}
+
+	public static function categories_list() {
+		$terms = get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => false, 'orderby' => 'name' ) );
+		if ( is_wp_error( $terms ) ) {
+			return $terms;
+		}
+		$out = array();
+		foreach ( $terms as $t ) {
+			$out[] = self::category_data( $t );
+		}
+		return rest_ensure_response( array( 'categories' => $out, 'defaultCat' => (int) get_option( 'default_product_cat' ) ) );
+	}
+
 	public static function category_create( WP_REST_Request $r ) {
 		$name = trim( sanitize_text_field( (string) $r['name'] ) );
 		if ( '' === $name ) {
 			return new WP_Error( 'ysm_bad', 'Enter a category name.', array( 'status' => 400 ) );
 		}
-		$t = wp_insert_term( $name, 'product_cat', array( 'parent' => (int) $r['parent'] ) );
+		$args = array( 'parent' => (int) $r['parent'] );
+		$slug = sanitize_title( (string) $r['slug'] );
+		if ( '' !== $slug ) {
+			$args['slug'] = $slug;
+		}
+		if ( $r->has_param( 'description' ) ) {
+			$args['description'] = wp_kses_post( (string) $r['description'] );
+		}
+		$t = wp_insert_term( $name, 'product_cat', $args );
 		if ( is_wp_error( $t ) ) {
 			if ( 'term_exists' === $t->get_error_code() ) {
-				$id = (int) $t->get_error_data();
-				return rest_ensure_response( array( 'id' => $id, 'name' => $name, 'parent' => (int) $r['parent'] ) );
+				$existing = self::category_data( get_term( (int) $t->get_error_data(), 'product_cat' ) );
+				if ( $existing ) {
+					return rest_ensure_response( $existing );
+				}
 			}
 			return $t;
 		}
-		return rest_ensure_response( array( 'id' => $t['term_id'], 'name' => $name, 'parent' => (int) $r['parent'] ) );
+		if ( $r->has_param( 'imageId' ) ) {
+			self::category_image( (int) $t['term_id'], $r['imageId'] );
+		}
+		self::bump_cache();
+		return rest_ensure_response( self::category_data( get_term( (int) $t['term_id'], 'product_cat' ) ) );
+	}
+
+	public static function category_save( WP_REST_Request $r ) {
+		$id   = (int) $r['id'];
+		$term = get_term( $id, 'product_cat' );
+		if ( ! $term || is_wp_error( $term ) ) {
+			return new WP_Error( 'ysm_bad', 'That category no longer exists.', array( 'status' => 404 ) );
+		}
+		$name = trim( sanitize_text_field( (string) $r['name'] ) );
+		if ( '' === $name ) {
+			return new WP_Error( 'ysm_bad', 'Enter a category name.', array( 'status' => 400 ) );
+		}
+		$parent = (int) $r['parent'];
+		if ( $parent === $id ) {
+			return new WP_Error( 'ysm_bad', 'A category cannot sit inside itself.', array( 'status' => 400 ) );
+		}
+		if ( $parent > 0 && term_is_ancestor_of( $id, $parent, 'product_cat' ) ) {
+			return new WP_Error( 'ysm_bad', 'A category cannot be moved inside one of its own sub-categories.', array( 'status' => 400 ) );
+		}
+		$args = array( 'name' => $name, 'parent' => $parent );
+		if ( $r->has_param( 'description' ) ) {
+			$args['description'] = wp_kses_post( (string) $r['description'] );
+		}
+		$slug = sanitize_title( (string) $r['slug'] );
+		if ( '' !== $slug ) {
+			$args['slug'] = $slug;
+		}
+		$res = wp_update_term( $id, 'product_cat', $args );
+		if ( is_wp_error( $res ) ) {
+			return $res;
+		}
+		if ( $r->has_param( 'imageId' ) ) {
+			self::category_image( $id, $r['imageId'] );
+		}
+		self::bump_cache();
+		return rest_ensure_response( self::category_data( get_term( $id, 'product_cat' ) ) );
+	}
+
+	public static function category_delete( WP_REST_Request $r ) {
+		$id   = (int) $r['id'];
+		$term = get_term( $id, 'product_cat' );
+		if ( ! $term || is_wp_error( $term ) ) {
+			return new WP_Error( 'ysm_bad', 'That category no longer exists.', array( 'status' => 404 ) );
+		}
+		if ( (int) get_option( 'default_product_cat' ) === $id ) {
+			return new WP_Error( 'ysm_bad', 'This is the shop&#8217;s default category, so it cannot be deleted.', array( 'status' => 400 ) );
+		}
+		$kids = get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => false, 'parent' => $id, 'fields' => 'ids' ) );
+		if ( ! is_wp_error( $kids ) && ! empty( $kids ) ) {
+			return new WP_Error( 'ysm_bad', 'This category has sub-categories. Delete or move those first.', array( 'status' => 400 ) );
+		}
+		$res = wp_delete_term( $id, 'product_cat' );
+		if ( is_wp_error( $res ) ) {
+			return $res;
+		}
+		self::bump_cache();
+		return rest_ensure_response( array( 'deleted' => true ) );
 	}
 
 	/** Everything the product editor needs for one product. */
