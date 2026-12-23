@@ -709,7 +709,7 @@ final class YSM_REST {
 			return new WP_Error( 'ysm_bad', 'That category no longer exists.', array( 'status' => 404 ) );
 		}
 		if ( (int) get_option( 'default_product_cat' ) === $id ) {
-			return new WP_Error( 'ysm_bad', 'This is the shop&#8217;s default category, so it cannot be deleted.', array( 'status' => 400 ) );
+			return new WP_Error( 'ysm_bad', 'This is the shop’s default category, so it cannot be deleted.', array( 'status' => 400 ) );
 		}
 		$kids = get_terms( array( 'taxonomy' => 'product_cat', 'hide_empty' => false, 'parent' => $id, 'fields' => 'ids' ) );
 		if ( ! is_wp_error( $kids ) && ! empty( $kids ) ) {
